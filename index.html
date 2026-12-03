@@ -128,6 +128,10 @@
       animation: pulse 1s infinite;
     }
 
+    .dot.error {
+      background: var(--danger);
+    }
+
     @keyframes pulse {
       0%, 100% { opacity: 1; }
       50% { opacity: 0.35; }
@@ -364,6 +368,8 @@
       box-shadow: 0 10px 25px rgba(0,0,0,0.5);
       transition: transform 0.25s ease;
       z-index: 100;
+      max-width: 90vw;
+      text-align: center;
     }
     .toast.show { transform: translateX(-50%) translateY(0); }
   </style>
@@ -516,20 +522,15 @@
   </nav>
 
   <script>
-    // =========================================================
-    // PASTE YOUR GOOGLE APPS SCRIPT WEB APP URL & KEY BELOW
-    // =========================================================
     const API_URL = 'https://script.google.com/macros/s/AKfycbxCgpSWmoWDFFoXGSjfg8ufHMMTWLe6-BuLqbVf9PGkPzRZas3Cx-6jERBY-2c2qe9h/exec';
     const API_KEY = 'ledger_secret_2026';
 
-    // Register Service Worker for true Android Standalone PWA
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('./sw.js').catch(console.error);
       });
     }
 
-    // Native Android Install Prompt Handler
     let deferredPrompt;
     window.addEventListener('beforeinstallprompt', e => {
       e.preventDefault();
@@ -595,8 +596,9 @@
       return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
     }
 
-    function setSyncState(syncing, label) {
-      document.getElementById('syncDot').className = syncing ? 'dot syncing' : 'dot';
+    function setSyncState(state, label) {
+      const dot = document.getElementById('syncDot');
+      dot.className = 'dot' + (state === 'syncing' ? ' syncing' : state === 'error' ? ' error' : '');
       document.getElementById('syncText').textContent = label;
     }
 
@@ -604,7 +606,7 @@
       const t = document.getElementById('toast');
       t.textContent = msg;
       t.classList.add('show');
-      setTimeout(() => t.classList.remove('show'), 2200);
+      setTimeout(() => t.classList.remove('show'), 2800);
     }
 
     function switchTab(tab) {
@@ -697,23 +699,29 @@
       document.getElementById('notesInput').value = '';
       showToast(`Saved ${tempId}`);
 
-      setSyncState(true, 'Saving...');
+      setSyncState('syncing', 'Saving...');
       try {
         const res = await fetch(API_URL, {
           method: 'POST',
+          redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ key: API_KEY, action: 'add', expense: newEntry })
         });
         const json = await res.json();
+        if (json.error) {
+          setSyncState('error', 'Auth err');
+          showToast('API Error: ' + json.error);
+          return;
+        }
         if (json.id && json.id !== tempId) {
           newEntry.id = json.id;
           localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
           renderAll();
         }
-        setSyncState(false, 'Synced');
+        setSyncState('ok', 'Synced');
       } catch (err) {
-        setSyncState(false, 'Offline');
-        showToast('Saved locally, sync pending');
+        setSyncState('error', 'Offline');
+        showToast('Blocked/Offline: ' + (err.message || 'Check Brave Shields'));
       }
     }
 
@@ -726,36 +734,41 @@
       renderAll();
       showToast('Deleted');
 
-      setSyncState(true, 'Syncing...');
+      setSyncState('syncing', 'Syncing...');
       try {
         await fetch(API_URL, {
           method: 'POST',
+          redirect: 'follow',
           headers: { 'Content-Type': 'text/plain;charset=utf-8' },
           body: JSON.stringify({ key: API_KEY, action: 'delete', id: id })
         });
-        setSyncState(false, 'Synced');
+        setSyncState('ok', 'Synced');
       } catch (err) {
-        setSyncState(false, 'Sync error');
+        setSyncState('error', 'Sync err');
       }
     }
 
     async function syncFromServer(manual) {
-      setSyncState(true, 'Syncing...');
+      setSyncState('syncing', 'Syncing...');
       try {
-        const res = await fetch(`${API_URL}?key=${encodeURIComponent(API_KEY)}`);
+        const res = await fetch(`${API_URL}?key=${encodeURIComponent(API_KEY)}`, {
+          method: 'GET',
+          redirect: 'follow'
+        });
         const json = await res.json();
         if (json.success && Array.isArray(json.data)) {
           expenses = json.data;
           localStorage.setItem(STORAGE_KEY, JSON.stringify(expenses));
           renderAll();
-          setSyncState(false, 'Synced');
+          setSyncState('ok', 'Synced');
           if (manual) showToast('Up to date');
         } else {
-          setSyncState(false, 'Auth error');
+          setSyncState('error', 'Auth err');
+          if (manual) showToast('API Error: ' + (json.error || 'Unauthorized'));
         }
       } catch (err) {
-        setSyncState(false, 'Offline');
-        if (manual) showToast('Could not reach Google Sheet');
+        setSyncState('error', 'Offline');
+        if (manual) showToast('Blocked/Offline: ' + (err.message || 'Turn off Brave Shields'));
       }
     }
 
